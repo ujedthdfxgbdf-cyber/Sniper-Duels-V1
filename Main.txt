@@ -1,0 +1,820 @@
+-- Tiny Snipers | Midnightsakura v1
+-- K 开关 UI | 干净布局 | 执行器兼容回退
+-- 支持: Synapse X / Delta / Fluxus / Wave / AWP
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- ============================================================
+-- 执行器兼容层
+-- ============================================================
+local hasDrawing = pcall(function() local d = Drawing.new("Text"); d:Remove() end)
+local hasHook = type(hookmetamethod) == "function" and type(newcclosure) == "function"
+
+local function GetGuiParent()
+    local ok, hui = pcall(function() return gethui() end)
+    if ok and hui then return hui end
+    local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok2 and cg then return cg end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function IsTyping()
+    return UserInputService:GetFocusedTextBox() ~= nil
+end
+
+-- ============================================================
+-- State
+-- ============================================================
+local State = {
+    uiOpen = true,
+    playerEsp = false,
+    botEsp = false,
+    box = false,
+    tracer = false,
+    health = false,
+    aimPlayers = false,
+    aimBots = false,
+    teamCheck = true,
+    smooth = 35,
+    aimDist = 400,
+}
+
+local ScreenGui, Root
+local Drawings = {}
+local UIElements = {}
+local ESPStorage = {}     -- Drawing 缺失时的 Frame 回退存储
+
+-- ============================================================
+-- UI helpers
+-- ============================================================
+local function Corner(parent, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 6)
+    c.Parent = parent
+    return c
+end
+
+local function Stroke(parent, color, thick, transparency)
+    local s = Instance.new("UIStroke")
+    s.Color = color or Color3.fromRGB(60, 45, 75)
+    s.Thickness = thick or 1
+    s.Transparency = transparency or 0
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent = parent
+    return s
+end
+
+local function MakeGradient(parent, c1, c2)
+    local g = Instance.new("UIGradient")
+    g.Color = ColorSequence.new(c1, c2)
+    g.Rotation = 90
+    g.Parent = parent
+    return g
+end
+
+-- ============================================================
+-- Build UI
+-- ============================================================
+local function BuildUI()
+    ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "Midnightsakura"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    ScreenGui.DisplayOrder = 9999
+    ScreenGui.IgnoreGuiInset = true
+    ScreenGui.Parent = GetGuiParent()
+
+    -- 阴影容器
+    Root = Instance.new("Frame")
+    Root.Name = "Root"
+    Root.Size = UDim2.new(0, 420, 0, 500)
+    Root.Position = UDim2.new(0, 60, 0, 80)
+    Root.BackgroundColor3 = Color3.fromRGB(10, 8, 13)
+    Root.BorderSizePixel = 0
+    Root.Active = true
+    Root.Draggable = true
+    Root.Parent = ScreenGui
+    Corner(Root, 10)
+    Stroke(Root, Color3.fromRGB(70, 50, 90), 1)
+
+    -- 顶部渐变条
+    local TopAccent = Instance.new("Frame")
+    TopAccent.Size = UDim2.new(1, 0, 0, 2)
+    TopAccent.BackgroundColor3 = Color3.fromRGB(180, 120, 255)
+    TopAccent.BorderSizePixel = 0
+    TopAccent.Parent = Root
+    MakeGradient(TopAccent, Color3.fromRGB(255, 120, 220), Color3.fromRGB(120, 80, 255))
+
+    -- 标题栏
+    local TitleBar = Instance.new("Frame")
+    TitleBar.Name = "TitleBar"
+    TitleBar.Size = UDim2.new(1, 0, 0, 48)
+    TitleBar.BackgroundTransparency = 1
+    TitleBar.Parent = Root
+
+    local TitleDot = Instance.new("Frame")
+    TitleDot.Size = UDim2.new(0, 8, 0, 8)
+    TitleDot.Position = UDim2.new(0, 18, 0.5, -4)
+    TitleDot.BackgroundColor3 = Color3.fromRGB(200, 140, 255)
+    TitleDot.BorderSizePixel = 0
+    TitleDot.Parent = TitleBar
+    Corner(TitleDot, 4)
+
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, -130, 1, 0)
+    Title.Position = UDim2.new(0, 34, 0, 0)
+    Title.BackgroundTransparency = 1
+    Title.Text = "Midnightsakura"
+    Title.TextColor3 = Color3.fromRGB(230, 210, 255)
+    Title.Font = Enum.Font.GothamBold
+    Title.TextSize = 15
+    Title.TextXAlignment = Enum.TextXAlignment.Left
+    Title.Parent = TitleBar
+
+    local Version = Instance.new("TextLabel")
+    Version.Size = UDim2.new(0, 40, 1, 0)
+    Version.Position = UDim2.new(1, -90, 0, 0)
+    Version.BackgroundTransparency = 1
+    Version.Text = "v5"
+    Version.TextColor3 = Color3.fromRGB(100, 80, 120)
+    Version.Font = Enum.Font.Gotham
+    Version.TextSize = 10
+    Version.TextXAlignment = Enum.TextXAlignment.Center
+    Version.Parent = TitleBar
+
+    local CloseBtn = Instance.new("TextButton")
+    CloseBtn.Size = UDim2.new(0, 26, 0, 26)
+    CloseBtn.Position = UDim2.new(1, -36, 0.5, -13)
+    CloseBtn.BackgroundColor3 = Color3.fromRGB(30, 22, 40)
+    CloseBtn.BorderSizePixel = 0
+    CloseBtn.Text = "×"
+    CloseBtn.TextColor3 = Color3.fromRGB(200, 160, 220)
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.TextSize = 16
+    CloseBtn.AutoButtonColor = false
+    CloseBtn.Parent = TitleBar
+    Corner(CloseBtn, 6)
+    CloseBtn.MouseButton1Click:Connect(function()
+        State.uiOpen = false
+        Root.Visible = false
+        if UIElements["uiOpen"] then UIElements["uiOpen"].refresh() end
+    end)
+
+    -- 分隔线
+    local Divider = Instance.new("Frame")
+    Divider.Size = UDim2.new(1, -32, 0, 1)
+    Divider.Position = UDim2.new(0, 16, 0, 48)
+    Divider.BackgroundColor3 = Color3.fromRGB(35, 26, 46)
+    Divider.BorderSizePixel = 0
+    Divider.Parent = Root
+
+    -- Tab 栏
+    local TabBar = Instance.new("Frame")
+    TabBar.Size = UDim2.new(1, -32, 0, 36)
+    TabBar.Position = UDim2.new(0, 16, 0, 58)
+    TabBar.BackgroundTransparency = 1
+    TabBar.Parent = Root
+
+    local TabList = Instance.new("UIListLayout")
+    TabList.FillDirection = Enum.FillDirection.Horizontal
+    TabList.Padding = UDim.new(0, 4)
+    TabList.Parent = TabBar
+
+    -- 内容容器
+    local Content = Instance.new("Frame")
+    Content.Size = UDim2.new(1, -32, 1, -116)
+    Content.Position = UDim2.new(0, 16, 0, 102)
+    Content.BackgroundTransparency = 1
+    Content.ClipsDescendants = true
+    Content.Parent = Root
+
+    local PageLayout = Instance.new("UIPageLayout")
+    PageLayout.TweenTime = 0.22
+    PageLayout.EasingStyle = Enum.EasingStyle.Quart
+    PageLayout.EasingDirection = Enum.EasingDirection.Out
+    PageLayout.Parent = Content
+
+    local tabButtons = {}
+    local tabOrder = 0
+
+    local function AddTab(name)
+        tabOrder = tabOrder + 1
+        local idx = tabOrder
+
+        local Btn = Instance.new("TextButton")
+        Btn.Size = UDim2.new(0, 110, 1, 0)
+        Btn.BackgroundColor3 = Color3.fromRGB(20, 14, 26)
+        Btn.BorderSizePixel = 0
+        Btn.Text = name
+        Btn.TextColor3 = Color3.fromRGB(130, 110, 150)
+        Btn.Font = Enum.Font.GothamMedium
+        Btn.TextSize = 12
+        Btn.AutoButtonColor = false
+        Btn.Parent = TabBar
+        Corner(Btn, 6)
+
+        local BtnStroke = Stroke(Btn, Color3.fromRGB(40, 30, 52), 1)
+
+        local Page = Instance.new("Frame")
+        Page.Size = UDim2.new(1, 0, 1, 0)
+        Page.BackgroundTransparency = 1
+        Page.LayoutOrder = idx
+        Page.Parent = Content
+
+        local Pad = Instance.new("UIPadding")
+        Pad.PaddingTop = UDim.new(0, 4)
+        Pad.PaddingLeft = UDim.new(0, 2)
+        Pad.PaddingRight = UDim.new(0, 2)
+        Pad.Parent = Page
+
+        local List = Instance.new("UIListLayout")
+        List.Padding = UDim.new(0, 8)
+        List.Parent = Page
+
+        tabButtons[idx] = {Btn = Btn, Page = Page, Stroke = BtnStroke}
+
+        Btn.MouseButton1Click:Connect(function()
+            for i, t in pairs(tabButtons) do
+                local active = (i == idx)
+                TweenService:Create(t.Btn, TweenInfo.new(0.15), {
+                    BackgroundColor3 = active and Color3.fromRGB(38, 26, 50) or Color3.fromRGB(20, 14, 26),
+                    TextColor3 = active and Color3.fromRGB(220, 180, 255) or Color3.fromRGB(130, 110, 150),
+                }):Play()
+                TweenService:Create(t.Stroke, TweenInfo.new(0.15), {
+                    Color = active and Color3.fromRGB(120, 80, 160) or Color3.fromRGB(40, 30, 52),
+                }):Play()
+            end
+            PageLayout:JumpToIndex(idx - 1)
+        end)
+
+        return Page
+    end
+
+    task.defer(function()
+        if tabButtons[1] then
+            tabButtons[1].Btn.BackgroundColor3 = Color3.fromRGB(38, 26, 50)
+            tabButtons[1].Btn.TextColor3 = Color3.fromRGB(220, 180, 255)
+            tabButtons[1].Stroke.Color = Color3.fromRGB(120, 80, 160)
+        end
+    end)
+
+    return {AddTab = AddTab}
+end
+
+local Builder = BuildUI()
+
+-- ============================================================
+-- Toggle
+-- ============================================================
+local function MakeToggle(parent, label, key)
+    local Row = Instance.new("Frame")
+    Row.Size = UDim2.new(1, 0, 0, 42)
+    Row.BackgroundColor3 = Color3.fromRGB(18, 13, 24)
+    Row.BorderSizePixel = 0
+    Row.Parent = parent
+    Corner(Row, 7)
+    local rowStroke = Stroke(Row, Color3.fromRGB(34, 26, 44), 1)
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, -70, 1, 0)
+    Label.Position = UDim2.new(0, 14, 0, 0)
+    Label.BackgroundTransparency = 1
+    Label.Text = label
+    Label.TextColor3 = Color3.fromRGB(190, 175, 210)
+    Label.Font = Enum.Font.GothamMedium
+    Label.TextSize = 12
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Row
+
+    -- 开关轨道
+    local Track = Instance.new("Frame")
+    Track.Size = UDim2.new(0, 34, 0, 18)
+    Track.Position = UDim2.new(1, -48, 0.5, -9)
+    Track.BackgroundColor3 = Color3.fromRGB(40, 30, 52)
+    Track.BorderSizePixel = 0
+    Track.Parent = Row
+    Corner(Track, 9)
+
+    -- 滑块
+    local Thumb = Instance.new("Frame")
+    Thumb.Size = UDim2.new(0, 12, 0, 12)
+    Thumb.Position = UDim2.new(0, 3, 0.5, -6)
+    Thumb.BackgroundColor3 = Color3.fromRGB(110, 90, 130)
+    Thumb.BorderSizePixel = 0
+    Thumb.Parent = Track
+    Corner(Thumb, 6)
+
+    local function refresh()
+        local on = State[key]
+        TweenService:Create(Thumb, TweenInfo.new(0.15), {
+            Position = on and UDim2.new(0, 19, 0.5, -6) or UDim2.new(0, 3, 0.5, -6),
+            BackgroundColor3 = on and Color3.fromRGB(200, 140, 255) or Color3.fromRGB(110, 90, 130),
+        }):Play()
+        TweenService:Create(Track, TweenInfo.new(0.15), {
+            BackgroundColor3 = on and Color3.fromRGB(70, 45, 100) or Color3.fromRGB(40, 30, 52),
+        }):Play()
+        Label.TextColor3 = on and Color3.fromRGB(230, 210, 255) or Color3.fromRGB(190, 175, 210)
+    end
+    refresh()
+
+    local Btn = Instance.new("TextButton")
+    Btn.Size = UDim2.new(1, 0, 1, 0)
+    Btn.BackgroundTransparency = 1
+    Btn.Text = ""
+    Btn.Parent = Row
+    Btn.MouseButton1Click:Connect(function()
+        State[key] = not State[key]
+        refresh()
+        if key == "uiOpen" then
+            Root.Visible = State.uiOpen
+        end
+    end)
+
+    UIElements[key] = {refresh = refresh}
+end
+
+-- ============================================================
+-- Slider
+-- ============================================================
+local function MakeSlider(parent, label, min, max, key)
+    local Frame = Instance.new("Frame")
+    Frame.Size = UDim2.new(1, 0, 0, 54)
+    Frame.BackgroundColor3 = Color3.fromRGB(18, 13, 24)
+    Frame.BorderSizePixel = 0
+    Frame.Parent = parent
+    Corner(Frame, 7)
+    Stroke(Frame, Color3.fromRGB(34, 26, 44), 1)
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, -70, 0, 22)
+    Label.Position = UDim2.new(0, 14, 0, 6)
+    Label.BackgroundTransparency = 1
+    Label.Text = label
+    Label.TextColor3 = Color3.fromRGB(190, 175, 210)
+    Label.Font = Enum.Font.GothamMedium
+    Label.TextSize = 12
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Frame
+
+    local Value = Instance.new("TextLabel")
+    Value.Size = UDim2.new(0, 50, 0, 22)
+    Value.Position = UDim2.new(1, -64, 0, 6)
+    Value.BackgroundTransparency = 1
+    Value.Text = tostring(State[key])
+    Value.TextColor3 = Color3.fromRGB(200, 160, 240)
+    Value.Font = Enum.Font.GothamBold
+    Value.TextSize = 12
+    Value.TextXAlignment = Enum.TextXAlignment.Right
+    Value.Parent = Frame
+
+    local Bar = Instance.new("Frame")
+    Bar.Size = UDim2.new(1, -28, 0, 5)
+    Bar.Position = UDim2.new(0, 14, 0, 38)
+    Bar.BackgroundColor3 = Color3.fromRGB(34, 26, 44)
+    Bar.BorderSizePixel = 0
+    Bar.Parent = Frame
+    Corner(Bar, 3)
+
+    local Fill = Instance.new("Frame")
+    Fill.Size = UDim2.new((State[key] - min) / (max - min), 0, 1, 0)
+    Fill.BackgroundColor3 = Color3.fromRGB(180, 120, 255)
+    Fill.BorderSizePixel = 0
+    Fill.Parent = Bar
+    Corner(Fill, 3)
+    MakeGradient(Fill, Color3.fromRGB(255, 120, 220), Color3.fromRGB(120, 80, 255))
+
+    local dragging = false
+    local function setFromX(x)
+        local rel = math.clamp((x - Bar.AbsolutePosition.X) / Bar.AbsoluteSize.X, 0, 1)
+        local val = math.floor(min + rel * (max - min) + 0.5)
+        Fill.Size = UDim2.new(rel, 0, 1, 0)
+        Value.Text = tostring(val)
+        State[key] = val
+    end
+
+    Bar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            setFromX(input.Position.X)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            setFromX(input.Position.X)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    end)
+end
+
+-- ============================================================
+-- Tabs
+-- ============================================================
+local EspPage = Builder.AddTab("ESP")
+MakeToggle(EspPage, "Player ESP", "playerEsp")
+MakeToggle(EspPage, "Bot ESP", "botEsp")
+MakeToggle(EspPage, "Box", "box")
+MakeToggle(EspPage, "Tracer", "tracer")
+MakeToggle(EspPage, "Health", "health")
+
+local AimPage = Builder.AddTab("AIM")
+MakeToggle(AimPage, "Aim (Players)", "aimPlayers")
+MakeToggle(AimPage, "Aim (Bots)", "aimBots")
+MakeToggle(AimPage, "Team Check", "teamCheck")
+MakeSlider(AimPage, "Smoothness", 0, 100, "smooth")
+MakeSlider(AimPage, "Max Distance", 100, 800, "aimDist")
+
+local SettingsPage = Builder.AddTab("Settings")
+MakeToggle(SettingsPage, "UI Visible", "uiOpen")
+
+-- ============================================================
+-- K 开关 UI
+-- ============================================================
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if IsTyping() then return end
+    if input.KeyCode == Enum.KeyCode.K then
+        State.uiOpen = not State.uiOpen
+        Root.Visible = State.uiOpen
+        if UIElements["uiOpen"] then UIElements["uiOpen"].refresh() end
+    end
+end)
+
+-- ============================================================
+-- Bot 扫描
+-- ============================================================
+local function IsPlayerModel(model)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character == model then return true end
+    end
+    return false
+end
+
+local function GetBots()
+    local bots = {}
+    local function scan(parent)
+        for _, child in ipairs(parent:GetChildren()) do
+            if child:IsA("Model") and not IsPlayerModel(child) then
+                local hum = child:FindFirstChildOfClass("Humanoid")
+                local hrp = child:FindFirstChild("HumanoidRootPart")
+                if hum and hrp and hum.Health > 0 then
+                    bots[#bots+1] = {model = child, hrp = hrp, hum = hum}
+                end
+            end
+            if child:IsA("Folder") or child:IsA("Model") then
+                scan(child)
+            end
+        end
+    end
+    scan(workspace)
+    return bots
+end
+
+-- ============================================================
+-- 绘制管理（Drawing 或 Frame 回退）
+-- ============================================================
+local function MakeScreenFrame()
+    local f = Instance.new("Frame")
+    f.BackgroundTransparency = 1
+    f.BorderSizePixel = 0
+    f.Parent = ScreenGui
+    return f
+end
+
+local function Cleanup(target)
+    local set = Drawings[target]
+    if not set then return end
+    for _, d in pairs(set) do
+        if hasDrawing and d and d.Remove then
+            pcall(function() d:Remove() end)
+        elseif d and d.Destroy then
+            pcall(function() d:Destroy() end)
+        end
+    end
+    Drawings[target] = nil
+end
+
+local function EnsureDraw(target, key, cls, color)
+    local set = Drawings[target]
+    if not set then
+        set = {}
+        Drawings[target] = set
+    end
+    if not set[key] then
+        if hasDrawing then
+            local ok, d = pcall(function() return Drawing.new(cls) end)
+            if ok and d then
+                d.Visible = false
+                if cls == "Square" then
+                    d.Thickness = 1
+                    d.Filled = false
+                elseif cls == "Line" then
+                    d.Thickness = 1
+                elseif cls == "Text" then
+                    d.Size = 12
+                    d.Outline = true
+                    d.Center = false
+                end
+                d.Color = color
+                set[key] = d
+            end
+        else
+            -- Frame 回退：只有 Box 和 Text 能画，Line 用细 Frame 模拟
+            if cls == "Square" then
+                local f = Instance.new("Frame")
+                f.BackgroundTransparency = 1
+                f.BorderColor3 = color
+                f.BorderSizePixel = 1
+                f.Visible = false
+                f.Parent = ScreenGui
+                set[key] = {frame = f, kind = "box"}
+            elseif cls == "Text" then
+                local t = Instance.new("TextLabel")
+                t.BackgroundTransparency = 1
+                t.TextColor3 = color
+                t.Font = Enum.Font.GothamBold
+                t.TextSize = 12
+                t.TextStrokeTransparency = 0
+                t.Visible = false
+                t.Parent = ScreenGui
+                set[key] = {frame = t, kind = "text"}
+            end
+        end
+    end
+    return set
+end
+
+-- ============================================================
+-- 队友
+-- ============================================================
+local function IsTeammate(plr)
+    if not State.teamCheck then return false end
+    if not plr.Team or not LocalPlayer.Team then return false end
+    return plr.Team == LocalPlayer.Team
+end
+
+-- ============================================================
+-- 瞄准 + hook
+-- ============================================================
+local aimHeld = false
+local activeAimKey = nil
+local lockedTarget = nil
+local hookTargetPosition = nil
+local mouseHookActive = false
+local aimConnection
+
+if hasHook then
+    local oldIndex
+    oldIndex = hookmetamethod(game, "__index", newcclosure(function(t, k)
+        if mouseHookActive and hookTargetPosition and t and t:IsA("Mouse") and k == "Hit" then
+            return CFrame.new(hookTargetPosition)
+        end
+        return oldIndex(t, k)
+    end))
+end
+
+local function GetAimPart(hrp)
+    local char = hrp.Parent
+    if char then
+        local head = char:FindFirstChild("Head")
+        if head then return head end
+    end
+    return hrp
+end
+
+local function SelectAimTarget(aimTargets, center)
+    if lockedTarget then
+        local stillValid = false
+        for _, t in ipairs(aimTargets) do
+            if GetAimPart(t.hrp) == lockedTarget then stillValid = true; break end
+        end
+        if stillValid then
+            local pos, onScreen = Camera:WorldToViewportPoint(lockedTarget.Position)
+            if onScreen and pos.Z > 0 then return lockedTarget end
+        end
+        lockedTarget = nil
+    end
+    local best, bestDist = nil, math.huge
+    for _, item in ipairs(aimTargets) do
+        local part = GetAimPart(item.hrp)
+        local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+        if onScreen and pos.Z > 0 then
+            local dist = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+            if dist < bestDist and dist < State.aimDist then
+                bestDist = dist
+                best = part
+            end
+        end
+    end
+    lockedTarget = best
+    return best
+end
+
+local function ExecuteAim(aimTargets, center)
+    if not aimHeld then
+        lockedTarget = nil
+        mouseHookActive = false
+        hookTargetPosition = nil
+        return
+    end
+    local targetPart = SelectAimTarget(aimTargets, center)
+    if not targetPart then
+        mouseHookActive = false
+        hookTargetPosition = nil
+        return
+    end
+    local targetPos = targetPart.Position
+    local vel = targetPart.AssemblyLinearVelocity or Vector3.zero
+    targetPos = targetPos + vel * 0.1
+
+    if activeAimKey == "RMB" then
+        local camPos = Camera.CFrame.Position
+        local desired = CFrame.new(camPos, targetPos)
+        local factor = 1 - (State.smooth / 100) * 0.85
+        Camera.CFrame = Camera.CFrame:Lerp(desired, math.clamp(factor, 0.05, 1))
+        mouseHookActive = false
+    elseif activeAimKey == "Q" then
+        if hasHook then
+            hookTargetPosition = targetPos
+            mouseHookActive = true
+        end
+    end
+end
+
+-- ============================================================
+-- 主循环
+-- ============================================================
+local function Update()
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local aimTargets = {}
+
+    local function renderBox(set, pos, height, visible)
+        if not set or not set.Box then return end
+        if hasDrawing then
+            if visible then
+                set.Box.Size = Vector2.new(height * 0.55, height)
+                set.Box.Position = Vector2.new(pos.X - height * 0.275, pos.Y - height * 0.5)
+                set.Box.Visible = true
+            else
+                set.Box.Visible = false
+            end
+        elseif set.Box.frame then
+            local f = set.Box.frame
+            if visible then
+                f.Size = UDim2.new(0, height * 0.55, 0, height)
+                f.Position = UDim2.new(0, pos.X - height * 0.275, 0, pos.Y - height * 0.5)
+                f.Visible = true
+            else
+                f.Visible = false
+            end
+        end
+    end
+
+    local function renderTracer(set, pos, center, viewportY, visible)
+        if not set or not set.Tracer or not hasDrawing then return end
+        if visible then
+            set.Tracer.From = Vector2.new(center.X, viewportY)
+            set.Tracer.To = Vector2.new(pos.X, pos.Y)
+            set.Tracer.Visible = true
+        else
+            set.Tracer.Visible = false
+        end
+    end
+
+    local function renderHealth(set, pos, height, hum, visible)
+        if not set or not set.Health then return end
+        if hasDrawing then
+            if visible then
+                set.Health.Text = tostring(math.floor(hum.Health))
+                set.Health.Position = Vector2.new(pos.X + height * 0.3, pos.Y - 6)
+                set.Health.Visible = true
+            else
+                set.Health.Visible = false
+            end
+        elseif set.Health.frame then
+            local t = set.Health.frame
+            if visible then
+                t.Text = tostring(math.floor(hum.Health))
+                t.Position = UDim2.new(0, pos.X + height * 0.3, 0, pos.Y - 6)
+                t.Visible = true
+            else
+                t.Visible = false
+            end
+        end
+    end
+
+    -- 玩家
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and not IsTeammate(plr) then
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                if State.playerEsp then
+                    local set = EnsureDraw(plr, "Box", "Square", Color3.fromRGB(200, 140, 255))
+                    EnsureDraw(plr, "Tracer", "Line", Color3.fromRGB(160, 100, 210))
+                    EnsureDraw(plr, "Health", "Text", Color3.fromRGB(230, 200, 255))
+                    local pos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+                    if onScreen and pos.Z > 0 then
+                        local h = math.abs(
+                            Camera:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.5, 0)).Y -
+                            Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 2.5, 0)).Y
+                        )
+                        renderBox(set, pos, h, State.box)
+                        renderTracer(set, pos, center, Camera.ViewportSize.Y, State.tracer)
+                        renderHealth(set, pos, h, hum, State.health)
+                    else
+                        renderBox(set, pos, 0, false)
+                        renderTracer(set, pos, center, Camera.ViewportSize.Y, false)
+                        renderHealth(set, pos, 0, hum, false)
+                    end
+                else
+                    Cleanup(plr)
+                end
+                if State.aimPlayers then
+                    aimTargets[#aimTargets+1] = {hrp = hrp}
+                end
+            else
+                Cleanup(plr)
+            end
+        else
+            Cleanup(plr)
+        end
+    end
+
+    -- Bot
+    for _, bot in ipairs(GetBots()) do
+        if State.botEsp then
+            local set = EnsureDraw(bot.model, "Box", "Square", Color3.fromRGB(255, 140, 80))
+            EnsureDraw(bot.model, "Tracer", "Line", Color3.fromRGB(255, 120, 60))
+            EnsureDraw(bot.model, "Health", "Text", Color3.fromRGB(255, 220, 200))
+            local pos, onScreen = Camera:WorldToViewportPoint(bot.hrp.Position)
+            if onScreen and pos.Z > 0 then
+                local h = math.abs(
+                    Camera:WorldToViewportPoint(bot.hrp.Position + Vector3.new(0, 2.5, 0)).Y -
+                    Camera:WorldToViewportPoint(bot.hrp.Position - Vector3.new(0, 2.5, 0)).Y
+                )
+                renderBox(set, pos, h, State.box)
+                renderTracer(set, pos, center, Camera.ViewportSize.Y, State.tracer)
+                renderHealth(set, pos, h, bot.hum, State.health)
+            else
+                renderBox(set, pos, 0, false)
+                renderTracer(set, pos, center, Camera.ViewportSize.Y, false)
+                renderHealth(set, pos, 0, bot.hum, false)
+            end
+        else
+            Cleanup(bot.model)
+        end
+        if State.aimBots then
+            aimTargets[#aimTargets+1] = {hrp = bot.hrp}
+        end
+    end
+
+    -- 清理
+    for target, _ in pairs(Drawings) do
+        if typeof(target) == "Instance" then
+            local valid = false
+            if target:IsA("Player") then
+                valid = target.Parent and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+            elseif target:IsA("Model") then
+                valid = target.Parent ~= nil and target:FindFirstChild("HumanoidRootPart")
+            end
+            if not valid then Cleanup(target) end
+        end
+    end
+
+    ExecuteAim(aimTargets, center)
+end
+
+aimConnection = RunService.RenderStepped:Connect(Update)
+
+-- ============================================================
+-- 输入
+-- ============================================================
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if IsTyping() then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton2 and not aimHeld then
+        aimHeld = true
+        activeAimKey = "RMB"
+        lockedTarget = nil
+    elseif input.KeyCode == Enum.KeyCode.Q and not aimHeld then
+        aimHeld = true
+        activeAimKey = "Q"
+        lockedTarget = nil
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input, gameProcessed)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 and activeAimKey == "RMB" then
+        aimHeld = false
+        activeAimKey = nil
+    elseif input.KeyCode == Enum.KeyCode.Q and activeAimKey == "Q" then
+        aimHeld = false
+        activeAimKey = nil
+    end
+end)
